@@ -1,0 +1,16 @@
+{
+  "tipo": "07",
+  "serie": "BC01",
+  "numero": 1,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": { "ubigeo": "150101", "departamento": "LIMA", "provincia": "LIMA", "distrito": "LIMA", "direccion": "AV. PRUEBA 123" }
+  },
+  "cliente": { "tipo_doc": "1", "num_doc": "12345678", "razon_social": "CLIENTE PERSONA NATURAL" },
+  "nota": { "codigo": "06", "motivo": "DEVOLUCION TOTAL", "doc_afectado_tipo": "03", "doc_afectado": "B001-1" },
+  "items": [
+    { "codigo": "P001", "descripcion": "PRODUCTO DE PRUEBA", "cantidad": "2", "valor_unitario": "84.7458", "afectacion_igv": "10" }
+  ]
+}

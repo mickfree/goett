@@ -1,0 +1,16 @@
+{
+  "tipo": "07",
+  "serie": "FC01",
+  "numero": 1,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": { "ubigeo": "150101", "departamento": "LIMA", "provincia": "LIMA", "distrito": "LIMA", "direccion": "AV. PRUEBA 123" }
+  },
+  "cliente": { "tipo_doc": "6", "num_doc": "20100070970", "razon_social": "CLIENTE DE PRUEBA S.A." },
+  "nota": { "codigo": "07", "motivo": "DEVOLUCION DE 2 PALLETS", "doc_afectado_tipo": "01", "doc_afectado": "F001-1" },
+  "items": [
+    { "codigo": "P001", "descripcion": "PALLET DE MADERA", "cantidad": "2", "valor_unitario": "25.50", "afectacion_igv": "10" }
+  ]
+}

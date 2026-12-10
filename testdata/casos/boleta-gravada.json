@@ -1,0 +1,26 @@
+{
+  "tipo": "03",
+  "serie": "B001",
+  "numero": 1,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": {
+      "ubigeo": "150101",
+      "departamento": "LIMA",
+      "provincia": "LIMA",
+      "distrito": "LIMA",
+      "direccion": "AV. PRUEBA 123",
+      "cod_local": "0000"
+    }
+  },
+  "cliente": {
+    "tipo_doc": "1",
+    "num_doc": "12345678",
+    "razon_social": "CLIENTE PERSONA NATURAL"
+  },
+  "items": [
+    { "codigo": "P001", "descripcion": "PRODUCTO DE PRUEBA", "cantidad": "2", "valor_unitario": "84.7458", "afectacion_igv": "10" }
+  ]
+}

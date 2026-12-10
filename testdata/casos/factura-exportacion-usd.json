@@ -1,0 +1,16 @@
+{
+  "tipo": "01",
+  "serie": "F001",
+  "numero": 12,
+  "moneda": "USD",
+  "tipo_operacion": "0200",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": { "ubigeo": "150101", "departamento": "LIMA", "provincia": "LIMA", "distrito": "LIMA", "direccion": "AV. PRUEBA 123" }
+  },
+  "cliente": { "tipo_doc": "0", "num_doc": "-", "razon_social": "FOREIGN CUSTOMER INC." },
+  "items": [
+    { "codigo": "EXP01", "descripcion": "CAFE ORGANICO EN GRANO - SACO 60KG", "unidad": "NIU", "cantidad": "20", "valor_unitario": "310.75", "afectacion_igv": "40" }
+  ]
+}

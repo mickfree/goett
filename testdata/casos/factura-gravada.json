@@ -1,0 +1,43 @@
+{
+  "tipo": "01",
+  "serie": "F001",
+  "numero": 1,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "nombre_comercial": "GOETT PRUEBAS",
+    "direccion": {
+      "ubigeo": "150101",
+      "departamento": "LIMA",
+      "provincia": "LIMA",
+      "distrito": "LIMA",
+      "urbanizacion": "-",
+      "direccion": "AV. PRUEBA 123",
+      "cod_local": "0000"
+    }
+  },
+  "cliente": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "CLIENTE DE PRUEBA S.A."
+  },
+  "items": [
+    {
+      "codigo": "SRV001",
+      "descripcion": "SERVICIO DE TRANSPORTE DE CARGA LIMA - AREQUIPA",
+      "unidad": "ZZ",
+      "cantidad": "1",
+      "valor_unitario": "1000.00",
+      "afectacion_igv": "10"
+    },
+    {
+      "codigo": "P001",
+      "descripcion": "PALLET DE MADERA",
+      "unidad": "NIU",
+      "cantidad": "3",
+      "valor_unitario": "25.50",
+      "afectacion_igv": "10"
+    }
+  ]
+}

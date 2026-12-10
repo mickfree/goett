@@ -1,0 +1,23 @@
+{
+  "tipo": "01",
+  "serie": "F001",
+  "numero": 10,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": { "ubigeo": "150101", "departamento": "LIMA", "provincia": "LIMA", "distrito": "LIMA", "direccion": "AV. PRUEBA 123" }
+  },
+  "cliente": { "tipo_doc": "6", "num_doc": "20100070970", "razon_social": "CLIENTE DE PRUEBA S.A." },
+  "items": [
+    { "codigo": "SRV002", "descripcion": "MANTENIMIENTO DE SISTEMAS - NOVIEMBRE", "unidad": "ZZ", "cantidad": "1", "valor_unitario": "2000", "afectacion_igv": "10" }
+  ],
+  "detraccion": { "codigo": "037", "porcentaje": "12", "cuenta": "00-000-123456" },
+  "forma_pago": {
+    "tipo": "credito",
+    "cuotas": [
+      { "monto": "1038.50", "fecha_pago": "2026-12-15" },
+      { "monto": "1038.50", "fecha_pago": "2027-01-15" }
+    ]
+  }
+}

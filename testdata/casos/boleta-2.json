@@ -1,0 +1,16 @@
+{
+  "tipo": "03",
+  "serie": "B001",
+  "numero": 2,
+  "moneda": "PEN",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C.",
+    "direccion": { "ubigeo": "150101", "departamento": "LIMA", "provincia": "LIMA", "distrito": "LIMA", "direccion": "AV. PRUEBA 123" }
+  },
+  "cliente": { "tipo_doc": "0", "num_doc": "-", "razon_social": "CLIENTES VARIOS" },
+  "items": [
+    { "codigo": "P010", "descripcion": "AGUA MINERAL 625ML", "cantidad": "6", "valor_unitario": "1.6949", "afectacion_igv": "10" },
+    { "codigo": "P011", "descripcion": "PAN (EXONERADO)", "cantidad": "10", "valor_unitario": "0.30", "afectacion_igv": "20" }
+  ]
+}

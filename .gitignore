@@ -1,0 +1,11 @@
+/bin/
+/salida/
+/certs/
+*.pfx
+*.p12
+*.pem
+*.exe
+*.whl
+.env
+.env.*
+!.env.example
