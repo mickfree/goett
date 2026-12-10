@@ -28,6 +28,7 @@ Versión 1 · 2026-11-10
 11. [Estados](#11-estados)
 12. [Códigos de respuesta](#12-códigos-de-respuesta)
 13. [Catálogos SUNAT usados](#13-catálogos-sunat-usados)
+14. [Guías de remisión electrónicas (GRE)](#14-guías-de-remisión-electrónicas-gre)
 
 ---
 
@@ -867,3 +868,228 @@ datos están arriba. Sirve para el monitoreo.
 | `0101` | Venta interna |
 | `0200` | Exportación de bienes |
 | `1001` | Operación sujeta a detracción |
+
+---
+
+## 14. Guías de remisión electrónicas (GRE)
+
+goett emite la guía de remisión **remitente (09)** y **transportista (31)**. SUNAT las recibe por su API REST de GRE
+(token OAuth2 + ticket), no por el servicio SOAP de facturas; goett lo hace en segundo plano, igual que con los
+comprobantes. En Beta las guías se envían al servidor de pruebas de Nubefact (SUNAT no tiene ambiente de pruebas
+para la GRE), que valida el XSD y parte de las reglas; producción es más estricta.
+
+### Información de los recursos
+
+| Método y ruta | Descripción |
+|---|---|
+| `POST /v1/guias` | Emite una guía. **202** con estado `pendiente`. Admite `Idempotency-Key` |
+| `GET /v1/guias?estado=&tipo=&limite=` | Lista solo guías (`tipo`: `09` o `31`). Respuesta: `{"guias": [...]}` |
+| `GET /v1/guias/{id}` | Igual que `GET /v1/comprobantes/{id}` |
+| `GET /v1/guias/{id}/xml`, `/cdr`, `/pdf` | XML firmado, CDR y representación impresa |
+| `POST /v1/comprobantes/{id}/reintentar` | Igual que en comprobantes (estado `error`) |
+| `POST /v1/comprobantes/{id}/anular` | **409**: las guías no se anulan por comunicación de baja; se dan de baja en SUNAT Operaciones en Línea |
+
+Las guías también aparecen en `GET /v1/comprobantes` (filtrables con `tipo=09` o `tipo=31`).
+
+### Respuesta: la Guía
+
+Es el mismo objeto Comprobante (sección 6), con estas diferencias:
+
+- `moneda` y `total` **no vienen** (se omiten).
+- `cliente` es el **destinatario** de la guía.
+- `ticket`: ticket de SUNAT. Aparece cuando SUNAT recibió la guía; mientras la procesa, el estado sigue `pendiente`.
+- `enlaces` usa `/v1/guias/{id}`.
+
+Estados: `pendiente` (por enviar, o enviada y con `ticket` en proceso) → `enviando` → `aceptado` | `observado` |
+`rechazado` | `error`. Códigos propios de goett en `sunat.codigo` con estado `error`: `GRE-CREDENCIALES` (la empresa
+en producción no tiene credenciales de API GRE), `GRE-TOKEN` (SUNAT rechazó las credenciales), `GRE-RECHAZO`
+(SUNAT rechazó el envío sin código), `TICKET` (SUNAT no terminó de procesar el ticket), `REINTENTOS`.
+
+### Cuerpo de la petición
+
+Sin `emisor` ni `numero` (los pone goett; si vienen, se ignoran). Campos desconocidos: **422**.
+
+| Campo | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `tipo` | texto | Sí | `09` remitente, `31` transportista |
+| `serie` | texto | Sí | `T` + 3 caracteres (09) o `V` + 3 caracteres (31) |
+| `fecha_emision`, `hora_emision` | texto | No | Por defecto, fecha y hora actuales de Lima |
+| `observaciones` | texto | No | Máximo 250 caracteres |
+| `destinatario` | objeto | Sí | `tipo_doc` (catálogo 06), `num_doc`, `razon_social` |
+| `remitente` | objeto | Solo 31 | Igual que `destinatario`. **Prohibido** en 09 |
+| `registro_mtc` | texto | No (solo 31) | Registro MTC del emisor transportista. **Prohibido** en 09 |
+| `documentos_relacionados` | lista | No | `tipo` (catálogo 61), `numero`, `emisor_ruc` (por defecto el emisor) |
+| `traslado.motivo` | texto | Solo 09 | Catálogo 20. **Prohibido** en 31 |
+| `traslado.descripcion_motivo` | texto | Con motivo 13 | Por defecto, el nombre del motivo; con `13` (otros) es obligatoria |
+| `traslado.modalidad` | texto | Solo 09 | `01` público, `02` privado. **Prohibido** en 31 |
+| `traslado.fecha_inicio` | texto | No | Por defecto la emisión; no puede ser anterior. En público es la entrega al transportista |
+| `traslado.peso_bruto` | texto | Sí | Mayor a cero |
+| `traslado.unidad_peso` | texto | No | `KGM` (por defecto) o `TNE` |
+| `traslado.bultos` | entero | No | Solo con motivo `08` (importación) |
+| `traslado.indicadores` | lista | No | `vehiculo_m1l`, `retorno_vehiculo_vacio`, `retorno_envases_vacios`, `transbordo_programado`, `traslado_total_dam_ds`, `vehiculo_conductores_tr` |
+| `transportista` | objeto | Según modalidad | `ruc`, `razon_social`, `registro_mtc` (opcional) |
+| `vehiculos` | lista | Según modalidad | `placa` (6 a 8 caracteres; los guiones se quitan), `tuc` (opcional). Máximo 3; el primero es el principal |
+| `conductores` | lista | Según modalidad | `tipo_doc` (por defecto `1`), `num_doc`, `nombres`, `apellidos`, `licencia` (9 o 10 caracteres). Máximo 3 |
+| `partida`, `llegada` | objeto | Sí | `ubigeo` (6 dígitos), `direccion`; `ruc` y `cod_local` del establecimiento (opcionales salvo motivo 04/18) |
+| `items` | lista | Sí | `codigo` (opcional), `descripcion`, `unidad` (catálogo 03, por defecto `NIU`), `cantidad` |
+
+Todos los RUC se validan con su dígito verificador.
+
+### Reglas por motivo y modalidad
+
+| Caso | `transportista` | `vehiculos` / `conductores` | Otras reglas |
+|---|---|---|---|
+| 09, modalidad `01` (público) | Obligatorio (no puede ser el emisor) | Prohibidos, salvo con el indicador `vehiculo_conductores_tr` | |
+| 09, modalidad `02` (privado) | Prohibido | Al menos uno de cada uno, salvo con el indicador `vehiculo_m1l` | |
+| 09, motivo `04` o `18` | | | `destinatario` debe ser el emisor; `partida` y `llegada` requieren `ruc` y `cod_local` |
+| 09, motivo `13` | | | `descripcion_motivo` obligatoria |
+| 09, motivo `08` | | | Único motivo que admite `bultos` |
+| 31 | Prohibido | Al menos un vehículo y un conductor | `remitente` obligatorio; sin `motivo` ni `modalidad`; sin indicador `vehiculo_m1l` |
+
+En **Beta** la guía sale con el RUC `20000000001`; donde el RUC de la empresa figure como destinatario,
+establecimiento o emisor de un documento relacionado, también se reemplaza.
+
+### Ejemplos
+
+Remitente, transporte privado:
+
+```json
+{
+  "tipo": "09",
+  "serie": "T001",
+  "observaciones": "ENTREGA EN HORARIO DE OFICINA",
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "CLIENTE DE PRUEBA S.A."
+  },
+  "documentos_relacionados": [
+    {
+      "tipo": "01",
+      "numero": "F001-1"
+    }
+  ],
+  "traslado": {
+    "motivo": "01",
+    "modalidad": "02",
+    "peso_bruto": "120.5",
+    "unidad_peso": "KGM"
+  },
+  "vehiculos": [
+    {
+      "placa": "ABC-123"
+    }
+  ],
+  "conductores": [
+    {
+      "tipo_doc": "1",
+      "num_doc": "44556677",
+      "nombres": "JUAN CARLOS",
+      "apellidos": "PEREZ ROJAS",
+      "licencia": "Q44556677"
+    }
+  ],
+  "partida": {
+    "ubigeo": "150101",
+    "direccion": "AV. PRUEBA 123, LIMA"
+  },
+  "llegada": {
+    "ubigeo": "040101",
+    "direccion": "CALLE MERCADERES 456, AREQUIPA"
+  },
+  "items": [
+    {
+      "codigo": "P001",
+      "descripcion": "PALLET DE MADERA",
+      "unidad": "NIU",
+      "cantidad": "3"
+    },
+    {
+      "codigo": "P002",
+      "descripcion": "CAJA DE CARTON CORRUGADO",
+      "unidad": "NIU",
+      "cantidad": "50"
+    }
+  ]
+}
+```
+
+Remitente, transporte público:
+
+```json
+{
+  "tipo": "09",
+  "serie": "T001",
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "CLIENTE DE PRUEBA S.A."
+  },
+  "documentos_relacionados": [
+    {
+      "tipo": "01",
+      "numero": "F001-2"
+    }
+  ],
+  "traslado": {
+    "motivo": "01",
+    "modalidad": "01",
+    "peso_bruto": "1.250",
+    "unidad_peso": "TNE"
+  },
+  "transportista": {
+    "ruc": "20100128056",
+    "razon_social": "TRANSPORTES DE PRUEBA S.A.C.",
+    "registro_mtc": "1234567890"
+  },
+  "partida": {
+    "ubigeo": "150101",
+    "direccion": "AV. PRUEBA 123, LIMA"
+  },
+  "llegada": {
+    "ubigeo": "130101",
+    "direccion": "AV. ESPAÑA 789, TRUJILLO"
+  },
+  "items": [
+    {
+      "codigo": "SAC01",
+      "descripcion": "SACO DE CEMENTO 42.5 KG",
+      "unidad": "NIU",
+      "cantidad": "29"
+    }
+  ]
+}
+```
+
+### Archivos
+
+- `GET /v1/guias/{id}/pdf` funciona desde que la guía se crea. Antes de que SUNAT responda, el PDF sale **sin código
+  QR** (con una nota); el QR es la URL que SUNAT devuelve en el CDR, así que el PDF definitivo se obtiene con la guía
+  `aceptado`/`observado`.
+- `GET /v1/guias/{id}/cdr`: **404** hasta que haya respuesta de SUNAT.
+
+### Webhooks
+
+Mismos eventos, cabeceras, firma y sobre que los comprobantes (sección 10): `comprobante.aceptado`,
+`comprobante.observado`, `comprobante.rechazado`, `comprobante.error`. Las guías no generan eventos `anulacion.*`.
+Para distinguirlas, usar `datos.comprobante.tipo` (`"09"` o `"31"`); `moneda` y `total` no vienen.
+
+```json
+{
+  "id": "6c1f...",
+  "evento": "comprobante.aceptado",
+  "creado": "2026-12-09T21:24:08-05:00",
+  "datos": {
+    "comprobante": {
+      "id": "24156849-9b33-4b51-92e4-35bf133482ee",
+      "documento": "T001-1",
+      "tipo": "09",
+      "serie": "T001",
+      "numero": 1,
+      "fecha_emision": "2026-12-09",
+      "estado": "aceptado",
+      "sunat": { "codigo": "0", "descripcion": "ACEPTADA", "notas": ["CDR de prueba"] }
+    }
+  }
+}
+```

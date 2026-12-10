@@ -19,6 +19,7 @@ Versión 1 · 2026-11-10
 13. [Probar la integración](#13-probar-la-integración)
 14. [Paso a producción](#14-paso-a-producción)
 15. [Problemas frecuentes](#15-problemas-frecuentes)
+16. [Guías de remisión](#16-guías-de-remisión)
 
 ---
 
@@ -710,3 +711,73 @@ errores se corrigen con notas de crédito o anulaciones.
 | Ventas que se quedan en `pendiente` | goett con el worker apagado, o SUNAT caído | `goettd servir` en modo `todo`; revisar `ultimo_error` |
 | Venta en `error` | Excepción de SUNAT (credenciales, certificado) o intentos agotados | Ver `sunat_mensaje`, corregir y `goett.reintentar(id)` |
 | Venta `rechazada` | SUNAT rechazó el contenido | Corregir y emitir otro con una clave de idempotencia nueva |
+
+---
+
+## 16. Guías de remisión
+
+La especificación completa (campos, reglas por motivo y modalidad, ejemplos) está en la sección 14 de
+`api-goett-especificacion-2026-11-10.md`. Aquí, lo que cambia en el ERP.
+
+### Cliente
+
+```python
+# facturacion/goett.py
+def emitir_guia(datos, clave_idempotencia):
+    r = _peticion("POST", "/v1/guias", json=datos,
+                  headers={"Idempotency-Key": clave_idempotencia})
+    return r.json()
+
+
+def consultar_guia(goett_id):
+    return _peticion("GET", f"/v1/guias/{goett_id}").json()
+
+
+def listar_guias(estado="", tipo="", limite=200):
+    params = {"estado": estado, "tipo": tipo, "limite": limite}
+    return _peticion("GET", "/v1/guias", params=params).json()["guias"]
+
+
+def archivo_guia(goett_id, cual):
+    """cual: 'pdf', 'xml' o 'cdr'."""
+    return _peticion("GET", f"/v1/guias/{goett_id}/{cual}").content
+```
+
+`reintentar(goett_id)` sirve igual para guías. `anular` no: responde **409** (la baja de una guía se hace en SUNAT
+Operaciones en Línea).
+
+### Armar la guía
+
+Igual que con la venta: el ERP arma el JSON **sin** `emisor` ni `numero`. Usar como clave de idempotencia el id del
+despacho (p. ej. `f"despacho-{despacho.pk}"`). Errores de datos llegan como **422** con la lista en `detalles`.
+
+- Transporte propio: `"modalidad": "02"`, con `vehiculos` y `conductores` (o el indicador `vehiculo_m1l` para
+  vehículos M1/L), sin `transportista`.
+- Transporte contratado: `"modalidad": "01"`, con `transportista` (`registro_mtc` opcional), sin vehículos ni
+  conductores.
+- Placa sin guion; si viene con guion, goett lo quita.
+
+### Webhook: separar guías de comprobantes
+
+Las guías usan los mismos eventos `comprobante.*`. El webhook de la sección 9 busca `Venta` por `goett_id` y, si no
+la encuentra, responde 200 ("no es nuestro"); por eso hay que enrutar por `tipo` **antes**:
+
+```python
+# facturacion/views.py (dentro de webhook_goett, después de leer `comp`)
+    if comp["tipo"] in ("09", "31"):
+        despacho = Despacho.objects.filter(goett_id=comp["id"]).first()
+        if despacho is not None:
+            despacho.estado_sunat = comp["estado"]
+            despacho.sunat_mensaje = (comp.get("sunat") or {}).get("descripcion", "")
+            despacho.save(update_fields=["estado_sunat", "sunat_mensaje"])
+        return HttpResponse(status=200)
+```
+
+### Tiempos y PDF
+
+- La guía queda `pendiente` mientras SUNAT procesa el ticket (normalmente segundos). El campo `ticket` aparece cuando
+  SUNAT la recibió.
+- El PDF se puede pedir desde el inicio, pero **sin QR** hasta que SUNAT responda: entregar al conductor el PDF
+  descargado después de `comprobante.aceptado`.
+- En producción, la empresa necesita credenciales de API GRE (`goettd empresa-gre`). Sin ellas, la guía queda en
+  `error` con `sunat.codigo = "GRE-CREDENCIALES"`; tras configurarlas, `reintentar`.
