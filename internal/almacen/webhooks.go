@@ -35,8 +35,8 @@ type EventoComprobante struct {
 	Serie        string           `json:"serie"`
 	Numero       int64            `json:"numero"`
 	FechaEmision string           `json:"fecha_emision"`
-	Moneda       string           `json:"moneda"`
-	Total        string           `json:"total"`
+	Moneda       string           `json:"moneda,omitempty"` // vacío en guías
+	Total        string           `json:"total,omitempty"`  // vacío en guías
 	Estado       string           `json:"estado"`
 	Sunat        *EventoSunat     `json:"sunat,omitempty"`
 	Anulacion    *EventoAnulacion `json:"anulacion,omitempty"`

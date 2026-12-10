@@ -63,3 +63,36 @@ func TestGenerarCasos(t *testing.T) {
 		}
 	}
 }
+
+// Genera el PDF de las guías de ejemplo, con y sin QR (el QR llega en el CDR).
+func TestGenerarGuias(t *testing.T) {
+	archivos, _ := filepath.Glob(filepath.Join("..", "..", "testdata", "guias", "*.json"))
+	if len(archivos) == 0 {
+		t.Fatal("no se encontraron guías")
+	}
+	for _, ruta := range archivos {
+		data, err := os.ReadFile(ruta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var g dominio.Guia
+		if err := json.Unmarshal(data, &g); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Preparar(time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatalf("%s: %v", ruta, err)
+		}
+		for _, enlace := range []string{"", "https://e-factura.sunat.gob.pe/v1/contribuyente/gre/comprobantes/descargaqr?hashqr=abc"} {
+			out, err := GenerarGuia(&g, "vIXwWY/kUlHmn2qBo9KPIUBrfjBRdGMhgT4ogK9VFHI=", enlace, Opciones{Beta: true})
+			if err != nil {
+				t.Fatalf("%s: %v", ruta, err)
+			}
+			if !bytes.HasPrefix(out, []byte("%PDF-")) || len(out) < 2000 {
+				t.Fatalf("%s: PDF inválido (%d bytes)", ruta, len(out))
+			}
+			if dir := os.Getenv("GOETT_PDF_DIR"); dir != "" && enlace != "" {
+				os.WriteFile(filepath.Join(dir, g.NombreArchivo()+".pdf"), out, 0o644)
+			}
+		}
+	}
+}

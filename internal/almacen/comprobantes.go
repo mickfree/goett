@@ -30,6 +30,21 @@ type Firmado struct {
 	XML           []byte
 }
 
+// Cabecera son los datos de un documento que se guardan en columnas propias.
+type Cabecera struct {
+	Tipo, Serie, FechaEmision                    string
+	ClienteTipoDoc, ClienteNumDoc, ClienteNombre string
+	Moneda, Total                                string // vacíos en las guías
+}
+
+// NuevaGuia es una guía de remisión por numerar, firmar y encolar.
+type NuevaGuia struct {
+	EmpresaID      string
+	IdempotencyKey string
+	Guia           *dominio.Guia // ya preparada; el número se asigna aquí
+	Firmar         func(g *dominio.Guia) (*Firmado, error)
+}
+
 type NuevoComprobante struct {
 	EmpresaID      string
 	IdempotencyKey string
@@ -61,6 +76,7 @@ type Registro struct {
 	SunatDescripcion *string
 	SunatNotas       []string
 	TieneCDR         bool
+	Ticket           *string // guías: ticket de la API GRE
 	AnulacionEstado  *string // solicitada, anulado o rechazada
 	AnulacionMotivo  *string
 	AnulacionLote    *string
@@ -71,9 +87,9 @@ type Registro struct {
 func (r *Registro) Documento() string { return fmt.Sprintf("%s-%d", r.Serie, r.Numero) }
 
 const colsRegistro = `id::text, empresa_id::text, tipo, serie, numero, fecha_emision::text,
-	cliente_tipo_doc, cliente_num_doc, cliente_nombre, moneda, total::text, nombre_archivo, hash,
+	cliente_tipo_doc, cliente_num_doc, cliente_nombre, COALESCE(moneda, ''), COALESCE(total::text, ''), nombre_archivo, hash,
 	estado, intentos, proximo_intento, ultimo_error, sunat_codigo, sunat_descripcion, sunat_notas,
-	cdr_zip IS NOT NULL, anulacion_estado, anulacion_motivo, anulacion_lote::text, creado, actualizado`
+	cdr_zip IS NOT NULL, ticket, anulacion_estado, anulacion_motivo, anulacion_lote::text, creado, actualizado`
 
 func scanRegistro(row pgx.Row) (*Registro, error) {
 	var r Registro
@@ -81,7 +97,7 @@ func scanRegistro(row pgx.Row) (*Registro, error) {
 	err := row.Scan(&r.ID, &r.EmpresaID, &r.Tipo, &r.Serie, &r.Numero, &r.FechaEmision,
 		&r.ClienteTipoDoc, &r.ClienteNumDoc, &r.ClienteNombre, &r.Moneda, &r.Total, &r.NombreArchivo, &r.Hash,
 		&r.Estado, &r.Intentos, &r.ProximoIntento, &r.UltimoError, &r.SunatCodigo, &r.SunatDescripcion, &notas,
-		&r.TieneCDR, &r.AnulacionEstado, &r.AnulacionMotivo, &r.AnulacionLote, &r.Creado, &r.Actualizado)
+		&r.TieneCDR, &r.Ticket, &r.AnulacionEstado, &r.AnulacionMotivo, &r.AnulacionLote, &r.Creado, &r.Actualizado)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoEncontrado
 	}
@@ -96,22 +112,58 @@ func scanRegistro(row pgx.Row) (*Registro, error) {
 	return &r, nil
 }
 
-// CrearComprobante asigna el siguiente correlativo de la serie, firma el XML y
+// CrearComprobante numera, firma y encola un comprobante (ver crearDocumento).
+func (a *Almacen) CrearComprobante(ctx context.Context, n NuevoComprobante) (reg *Registro, existente bool, err error) {
+	c := n.Comprobante
+	cab := Cabecera{Tipo: c.Tipo, Serie: c.Serie, FechaEmision: c.FechaEmision,
+		ClienteTipoDoc: c.Cliente.TipoDoc, ClienteNumDoc: c.Cliente.NumDoc, ClienteNombre: c.Cliente.RazonSocial,
+		Moneda: c.Moneda, Total: c.Totales.Total.StringFixed(2)}
+	return a.crearDocumento(ctx, n.EmpresaID, n.IdempotencyKey, cab, func(numero int64) (*Firmado, []byte, error) {
+		c.Numero = numero
+		f, err := n.Firmar(c)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Se guarda el comprobante normalizado (con número, emisor, fecha y hora
+		// definitivos) para poder regenerar la representación impresa idéntica.
+		datos, err := json.Marshal(c)
+		return f, datos, err
+	})
+}
+
+// CrearGuia numera, firma y encola una guía de remisión, con las mismas
+// garantías que CrearComprobante (sin huecos, idempotencia).
+func (a *Almacen) CrearGuia(ctx context.Context, n NuevaGuia) (reg *Registro, existente bool, err error) {
+	g := n.Guia
+	cab := Cabecera{Tipo: g.Tipo, Serie: g.Serie, FechaEmision: g.FechaEmision,
+		ClienteTipoDoc: g.Destinatario.TipoDoc, ClienteNumDoc: g.Destinatario.NumDoc, ClienteNombre: g.Destinatario.RazonSocial}
+	return a.crearDocumento(ctx, n.EmpresaID, n.IdempotencyKey, cab, func(numero int64) (*Firmado, []byte, error) {
+		g.Numero = numero
+		f, err := n.Firmar(g)
+		if err != nil {
+			return nil, nil, err
+		}
+		datos, err := json.Marshal(g)
+		return f, datos, err
+	})
+}
+
+// crearDocumento asigna el siguiente correlativo de la serie, firma el XML y
 // lo guarda en estado pendiente, todo en una transacción: si algo falla, el
 // número no se consume y no quedan huecos en la numeración.
 //
-// Si llega una IdempotencyKey ya usada por la empresa, devuelve el comprobante
+// Si llega una IdempotencyKey ya usada por la empresa, devuelve el documento
 // existente y existente = true, sin crear otro.
-func (a *Almacen) CrearComprobante(ctx context.Context, n NuevoComprobante) (reg *Registro, existente bool, err error) {
-	if n.IdempotencyKey != "" {
-		if r, err := a.porIdempotencia(ctx, n.EmpresaID, n.IdempotencyKey); err == nil {
+func (a *Almacen) crearDocumento(ctx context.Context, empresaID, idemKey string, cab Cabecera,
+	firmar func(numero int64) (*Firmado, []byte, error)) (reg *Registro, existente bool, err error) {
+	if idemKey != "" {
+		if r, err := a.porIdempotencia(ctx, empresaID, idemKey); err == nil {
 			return r, true, nil
 		} else if !errors.Is(err, ErrNoEncontrado) {
 			return nil, false, err
 		}
 	}
 
-	c := n.Comprobante
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
 		return nil, false, err
@@ -124,44 +176,40 @@ func (a *Almacen) CrearComprobante(ctx context.Context, n NuevoComprobante) (reg
 	err = tx.QueryRow(ctx, `
 		INSERT INTO series (empresa_id, tipo, serie, ultimo_numero) VALUES ($1, $2, $3, 1)
 		ON CONFLICT (empresa_id, tipo, serie) DO UPDATE SET ultimo_numero = series.ultimo_numero + 1
-		RETURNING ultimo_numero`, n.EmpresaID, c.Tipo, c.Serie).Scan(&numero)
+		RETURNING ultimo_numero`, empresaID, cab.Tipo, cab.Serie).Scan(&numero)
 	if err != nil {
 		return nil, false, err
 	}
 	if numero > 99999999 {
-		return nil, false, fmt.Errorf("la serie %s llegó al número máximo; use una serie nueva", c.Serie)
+		return nil, false, fmt.Errorf("la serie %s llegó al número máximo; use una serie nueva", cab.Serie)
 	}
-	c.Numero = numero
 
-	f, err := n.Firmar(c)
-	if err != nil {
-		return nil, false, err
-	}
-	// Se guarda el comprobante normalizado (con número, emisor, fecha y hora
-	// definitivos) para poder regenerar la representación impresa idéntica.
-	datos, err := json.Marshal(c)
+	f, datos, err := firmar(numero)
 	if err != nil {
 		return nil, false, err
 	}
 
-	var idem *string
-	if n.IdempotencyKey != "" {
-		idem = &n.IdempotencyKey
+	var idem, moneda, total *string
+	if idemKey != "" {
+		idem = &idemKey
+	}
+	if cab.Moneda != "" {
+		moneda, total = &cab.Moneda, &cab.Total
 	}
 	reg, err = scanRegistro(tx.QueryRow(ctx, `
 		INSERT INTO comprobantes (empresa_id, tipo, serie, numero, fecha_emision, cliente_tipo_doc,
 			cliente_num_doc, cliente_nombre, moneda, total, datos, nombre_archivo, hash, xml, estado, idempotency_key)
 		VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8, $9, $10::text::numeric, $11, $12, $13, $14, 'pendiente', $15)
 		RETURNING `+colsRegistro,
-		n.EmpresaID, c.Tipo, c.Serie, numero, c.FechaEmision, c.Cliente.TipoDoc,
-		c.Cliente.NumDoc, c.Cliente.RazonSocial, c.Moneda, c.Totales.Total.StringFixed(2), datos,
+		empresaID, cab.Tipo, cab.Serie, numero, cab.FechaEmision, cab.ClienteTipoDoc,
+		cab.ClienteNumDoc, cab.ClienteNombre, moneda, total, datos,
 		f.NombreArchivo, f.Hash, f.XML, idem))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if idem != nil && errors.As(err, &pgErr) && pgErr.ConstraintName == "comprobantes_idempotencia" {
 			// Otra petición con la misma clave ganó la carrera; el rollback libera el número.
 			tx.Rollback(ctx)
-			r, err := a.porIdempotencia(ctx, n.EmpresaID, n.IdempotencyKey)
+			r, err := a.porIdempotencia(ctx, empresaID, idemKey)
 			return r, err == nil, err
 		}
 		return nil, false, err
@@ -184,9 +232,10 @@ func (a *Almacen) ObtenerComprobante(ctx context.Context, empresaID, id string) 
 }
 
 type Filtro struct {
-	Estado string
-	Tipo   string
-	Limite int
+	Estado    string
+	Tipo      string
+	SoloGuias bool // solo guías de remisión (09 y 31)
+	Limite    int
 }
 
 func (a *Almacen) ListarComprobantes(ctx context.Context, empresaID string, f Filtro) ([]*Registro, error) {
@@ -196,7 +245,8 @@ func (a *Almacen) ListarComprobantes(ctx context.Context, empresaID string, f Fi
 	rows, err := a.pool.Query(ctx, `
 		SELECT `+colsRegistro+` FROM comprobantes
 		WHERE empresa_id = $1 AND ($2 = '' OR estado = $2) AND ($3 = '' OR tipo = $3)
-		ORDER BY creado DESC LIMIT $4`, empresaID, f.Estado, f.Tipo, f.Limite)
+		  AND (NOT $5 OR tipo IN ('09', '31'))
+		ORDER BY creado DESC LIMIT $4`, empresaID, f.Estado, f.Tipo, f.Limite, f.SoloGuias)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +313,9 @@ type Trabajo struct {
 	Documento     string
 	NombreArchivo string
 	XML           []byte
-	Intentos      int // incluye el intento actual
+	Intentos      int    // incluye el intento actual
+	Tipo          string // 01, 03, 07, 08, 09 o 31
+	Ticket        string // guías: ticket ya recibido (falta consultar)
 }
 
 // TomarTrabajo reserva el siguiente comprobante pendiente. FOR UPDATE SKIP LOCKED
@@ -272,6 +324,7 @@ func (a *Almacen) TomarTrabajo(ctx context.Context) (*Trabajo, error) {
 	var t Trabajo
 	var serie string
 	var numero int64
+	var ticket *string
 	err := a.pool.QueryRow(ctx, `
 		UPDATE comprobantes SET estado = 'enviando', intentos = intentos + 1, actualizado = now()
 		WHERE id = (
@@ -280,8 +333,8 @@ func (a *Almacen) TomarTrabajo(ctx context.Context) (*Trabajo, error) {
 			ORDER BY proximo_intento
 			FOR UPDATE SKIP LOCKED
 			LIMIT 1)
-		RETURNING id::text, empresa_id::text, serie, numero, nombre_archivo, xml, intentos`,
-	).Scan(&t.ID, &t.EmpresaID, &serie, &numero, &t.NombreArchivo, &t.XML, &t.Intentos)
+		RETURNING id::text, empresa_id::text, serie, numero, nombre_archivo, xml, intentos, tipo, ticket`,
+	).Scan(&t.ID, &t.EmpresaID, &serie, &numero, &t.NombreArchivo, &t.XML, &t.Intentos, &t.Tipo, &ticket)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -289,6 +342,9 @@ func (a *Almacen) TomarTrabajo(ctx context.Context) (*Trabajo, error) {
 		return nil, err
 	}
 	t.Documento = fmt.Sprintf("%s-%d", serie, numero)
+	if ticket != nil {
+		t.Ticket = *ticket
+	}
 	return &t, nil
 }
 
@@ -353,4 +409,22 @@ func (a *Almacen) RecuperarColgados(ctx context.Context, antiguedad time.Duratio
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// GuardarTicketGuia registra el ticket de la API GRE: la guía vuelve a la cola
+// para consultar el ticket desde "cuando".
+func (a *Almacen) GuardarTicketGuia(ctx context.Context, id, ticket string, cuando time.Time) error {
+	_, err := a.pool.Exec(ctx, `
+		UPDATE comprobantes SET estado = 'pendiente', ticket = $2, intentos = 0, proximo_intento = $3,
+			ultimo_error = NULL, actualizado = now()
+		WHERE id = $1`, id, ticket, cuando)
+	return err
+}
+
+// EsperarTicket devuelve a la cola una guía cuyo ticket SUNAT aún procesa.
+func (a *Almacen) EsperarTicket(ctx context.Context, id string, cuando time.Time) error {
+	_, err := a.pool.Exec(ctx, `
+		UPDATE comprobantes SET estado = 'pendiente', proximo_intento = $2, ultimo_error = NULL, actualizado = now()
+		WHERE id = $1`, id, cuando)
+	return err
 }

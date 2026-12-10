@@ -25,8 +25,11 @@ type Empresa struct {
 	SolClave   string
 	CertPFX    []byte
 	CertClave  string
-	Activa     bool
-	Creado     time.Time
+	// Credenciales de la API REST de GRE (solo producción; vacías si no se configuraron).
+	GREClientID     string
+	GREClientSecret string
+	Activa          bool
+	Creado          time.Time
 }
 
 type EmpresaNueva struct {
@@ -36,6 +39,9 @@ type EmpresaNueva struct {
 	SolClave   string
 	CertPFX    []byte
 	CertClave  string
+	// Opcionales: credenciales de la API REST de GRE (producción).
+	GREClientID     string
+	GREClientSecret string
 }
 
 func (a *Almacen) requiereCifrador() error {
@@ -53,14 +59,20 @@ func (a *Almacen) CrearEmpresa(ctx context.Context, n EmpresaNueva) (string, err
 	if err != nil {
 		return "", err
 	}
+	var greID *string
+	var greSecreto []byte
+	if n.GREClientID != "" {
+		greID, greSecreto = &n.GREClientID, a.cif.Cifrar([]byte(n.GREClientSecret))
+	}
 	var id string
 	err = a.pool.QueryRow(ctx, `
 		INSERT INTO empresas (ruc, razon_social, nombre_comercial, direccion, ambiente,
-		                      sol_usuario, sol_clave, cert_pfx, cert_clave)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		                      sol_usuario, sol_clave, cert_pfx, cert_clave, gre_client_id, gre_client_secret)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING id::text`,
 		n.Emisor.RUC, n.Emisor.RazonSocial, n.Emisor.NombreComercial, dir, n.Ambiente,
 		n.SolUsuario, a.cif.Cifrar([]byte(n.SolClave)), a.cif.Cifrar(n.CertPFX), a.cif.Cifrar([]byte(n.CertClave)),
+		greID, greSecreto,
 	).Scan(&id)
 	if err != nil && strings.Contains(err.Error(), "empresas_ruc_key") {
 		return "", fmt.Errorf("ya existe una empresa con RUC %s", n.Emisor.RUC)
@@ -69,7 +81,7 @@ func (a *Almacen) CrearEmpresa(ctx context.Context, n EmpresaNueva) (string, err
 }
 
 const colsEmpresa = `id::text, ruc, razon_social, nombre_comercial, direccion, ambiente,
-	sol_usuario, sol_clave, cert_pfx, cert_clave, activa, creado`
+	sol_usuario, sol_clave, cert_pfx, cert_clave, COALESCE(gre_client_id, ''), gre_client_secret, activa, creado`
 
 func (a *Almacen) leerEmpresa(row pgx.Row) (*Empresa, error) {
 	if err := a.requiereCifrador(); err != nil {
@@ -77,9 +89,9 @@ func (a *Almacen) leerEmpresa(row pgx.Row) (*Empresa, error) {
 	}
 	var e Empresa
 	var dir []byte
-	var solClave, pfx, certClave []byte
+	var solClave, pfx, certClave, greSecreto []byte
 	err := row.Scan(&e.ID, &e.Emisor.RUC, &e.Emisor.RazonSocial, &e.Emisor.NombreComercial, &dir, &e.Ambiente,
-		&e.SolUsuario, &solClave, &pfx, &certClave, &e.Activa, &e.Creado)
+		&e.SolUsuario, &solClave, &pfx, &certClave, &e.GREClientID, &greSecreto, &e.Activa, &e.Creado)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoEncontrado
 	}
@@ -101,7 +113,34 @@ func (a *Almacen) leerEmpresa(row pgx.Row) (*Empresa, error) {
 		return nil, err
 	}
 	e.CertClave = string(b)
+	if greSecreto != nil {
+		if b, err = a.cif.Descifrar(greSecreto); err != nil {
+			return nil, err
+		}
+		e.GREClientSecret = string(b)
+	}
 	return &e, nil
+}
+
+// ConfigurarGRE guarda (o borra, con clientID vacío) las credenciales de la API REST de GRE.
+func (a *Almacen) ConfigurarGRE(ctx context.Context, empresaID, clientID, clientSecret string) error {
+	if err := a.requiereCifrador(); err != nil {
+		return err
+	}
+	var id *string
+	var secreto []byte
+	if clientID != "" {
+		if clientSecret == "" {
+			return errors.New("falta el client_secret")
+		}
+		id, secreto = &clientID, a.cif.Cifrar([]byte(clientSecret))
+	}
+	tag, err := a.pool.Exec(ctx, `UPDATE empresas SET gre_client_id = $2, gre_client_secret = $3, actualizado = now() WHERE id = $1`,
+		empresaID, id, secreto)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNoEncontrado
+	}
+	return err
 }
 
 func (a *Almacen) ObtenerEmpresa(ctx context.Context, id string) (*Empresa, error) {

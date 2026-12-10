@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"goett/internal/almacen"
+	"goett/internal/dominio"
 	"goett/internal/sunat"
 )
 
@@ -26,14 +27,19 @@ type Despachador struct {
 	NuevoEnviador func(emp *almacen.Empresa) Enviador
 	// NuevoClienteResumen crea el cliente para RA/RC. Por defecto, sunat.Cliente.
 	NuevoClienteResumen func(emp *almacen.Empresa) ClienteResumen
-	Workers             int
-	Intervalo           time.Duration // espera cuando la cola está vacía
-	MaxIntentos         int
-	EsperaTicket        time.Duration // espera entre consultas de un ticket
-	MaxConsultasTicket  int
-	MaxIntentosWebhook  int
-	HTTP                *http.Client // para webhooks
-	Log                 *slog.Logger
+	// NuevoClienteGRE crea el cliente de la API GRE para una empresa. Por defecto, ClienteGRESunat.
+	NuevoClienteGRE    func(emp *almacen.Empresa) (ClienteGRE, error)
+	EsperaGuia         time.Duration // espera entre consultas del ticket de una guía
+	Workers            int
+	Intervalo          time.Duration // espera cuando la cola está vacía
+	MaxIntentos        int
+	EsperaTicket       time.Duration // espera entre consultas de un ticket
+	MaxConsultasTicket int
+	MaxIntentosWebhook int
+	HTTP               *http.Client // para webhooks
+	Log                *slog.Logger
+
+	clientesGRE clientesGRE
 }
 
 func clienteSunat(emp *almacen.Empresa) *sunat.Cliente {
@@ -61,6 +67,12 @@ func (d *Despachador) defaults() {
 	}
 	if d.NuevoClienteResumen == nil {
 		d.NuevoClienteResumen = ClienteResumenSunat
+	}
+	if d.NuevoClienteGRE == nil {
+		d.NuevoClienteGRE = ClienteGRESunat
+	}
+	if d.EsperaGuia <= 0 {
+		d.EsperaGuia = 5 * time.Second
 	}
 	if d.EsperaTicket <= 0 {
 		d.EsperaTicket = 10 * time.Second
@@ -144,6 +156,9 @@ func (d *Despachador) ProcesarUno(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, d.reprogramar(bg, t, "leyendo empresa: "+err.Error(), log)
 	}
+	if dominio.EsGuia(t.Tipo) {
+		return true, d.procesarGuia(bg, t, emp, log)
+	}
 	zip, err := sunat.Comprimir(t.NombreArchivo+".xml", t.XML)
 	if err != nil {
 		return true, err
@@ -155,7 +170,10 @@ func (d *Despachador) ProcesarUno(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, d.manejarError(bg, t, err, log)
 	}
+	return true, d.registrarCDR(bg, t, cdr, log)
+}
 
+func (d *Despachador) registrarCDR(ctx context.Context, t *almacen.Trabajo, cdr *sunat.CDR, log *slog.Logger) error {
 	estado := almacen.EstadoRechazado
 	switch {
 	case cdr.Codigo == "0":
@@ -164,7 +182,7 @@ func (d *Despachador) ProcesarUno(ctx context.Context) (bool, error) {
 		estado = almacen.EstadoObservado
 	}
 	log.Info("respuesta de SUNAT", "estado", estado, "codigo", cdr.Codigo, "descripcion", cdr.Descripcion)
-	return true, d.Almacen.RegistrarResultado(bg, t.ID, almacen.Resultado{
+	return d.Almacen.RegistrarResultado(ctx, t.ID, almacen.Resultado{
 		Estado: estado, Codigo: cdr.Codigo, Descripcion: cdr.Descripcion, Notas: cdr.Notas, CDR: cdr.ZIP,
 	})
 }

@@ -1,0 +1,36 @@
+{
+  "tipo": "09",
+  "serie": "T001",
+  "numero": 1,
+  "observaciones": "ENTREGA EN HORARIO DE OFICINA",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C."
+  },
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "CLIENTE DE PRUEBA S.A."
+  },
+  "documentos_relacionados": [
+    { "tipo": "01", "numero": "F001-1" }
+  ],
+  "traslado": {
+    "motivo": "01",
+    "modalidad": "02",
+    "peso_bruto": "120.5",
+    "unidad_peso": "KGM"
+  },
+  "vehiculos": [
+    { "placa": "ABC-123" }
+  ],
+  "conductores": [
+    { "tipo_doc": "1", "num_doc": "44556677", "nombres": "JUAN CARLOS", "apellidos": "PEREZ ROJAS", "licencia": "Q44556677" }
+  ],
+  "partida": { "ubigeo": "150101", "direccion": "AV. PRUEBA 123, LIMA" },
+  "llegada": { "ubigeo": "040101", "direccion": "CALLE MERCADERES 456, AREQUIPA" },
+  "items": [
+    { "codigo": "P001", "descripcion": "PALLET DE MADERA", "unidad": "NIU", "cantidad": "3" },
+    { "codigo": "P002", "descripcion": "CAJA DE CARTON CORRUGADO", "unidad": "NIU", "cantidad": "50" }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "tipo": "09",
+  "serie": "T001",
+  "numero": 3,
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C."
+  },
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C."
+  },
+  "traslado": {
+    "motivo": "04",
+    "modalidad": "02",
+    "peso_bruto": "35",
+    "indicadores": ["vehiculo_m1l"]
+  },
+  "partida": { "ubigeo": "150101", "direccion": "AV. PRUEBA 123, LIMA", "ruc": "20000000001", "cod_local": "0000" },
+  "llegada": { "ubigeo": "150131", "direccion": "JR. ALMACEN 55, SAN ISIDRO", "ruc": "20000000001", "cod_local": "0001" },
+  "items": [
+    { "descripcion": "LAPTOP 14 PULGADAS", "unidad": "NIU", "cantidad": "5" }
+  ]
+}

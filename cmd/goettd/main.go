@@ -65,6 +65,7 @@ func main() {
 		"empresa-listar": cmdEmpresaListar,
 		"apikey-crear":   cmdAPIKeyCrear,
 		"webhook":        cmdWebhook,
+		"empresa-gre":    cmdEmpresaGRE,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -87,6 +88,8 @@ Uso:
   goettd empresa-listar
   goettd apikey-crear -ruc ...               genera una clave de API para la empresa
   goettd webhook -ruc ... -url https://...   configura el webhook de la empresa (-url "" lo desactiva)
+  goettd empresa-gre -ruc ... -client-id ... -client-secret ...
+                                             credenciales de API para guías de remisión (producción)
   goettd servir [-addr :8080] [-workers 2] [-modo todo|api|worker]
 
 Variables de entorno:
@@ -154,12 +157,18 @@ func cmdEmpresaCrear(args []string) error {
 	solClave := fs.String("sol-clave", "", "clave del usuario secundario SOL")
 	certRuta := fs.String("cert", "", "certificado .pfx (beta: se genera uno de prueba)")
 	certClave := fs.String("cert-clave", "", "contraseña del certificado")
+	greID := fs.String("gre-client-id", "", "client_id de la API de GRE (producción; opcional)")
+	greSecreto := fs.String("gre-client-secret", "", "client_secret de la API de GRE")
 	fs.Parse(args)
 
 	if e.RUC == "" || e.RazonSocial == "" {
 		return errors.New("-ruc y -razon-social son obligatorios")
 	}
-	n := almacen.EmpresaNueva{Emisor: e, Ambiente: *ambiente, SolUsuario: *solUsuario, SolClave: *solClave, CertClave: *certClave}
+	if (*greID == "") != (*greSecreto == "") {
+		return errors.New("-gre-client-id y -gre-client-secret van juntos")
+	}
+	n := almacen.EmpresaNueva{Emisor: e, Ambiente: *ambiente, SolUsuario: *solUsuario, SolClave: *solClave, CertClave: *certClave,
+		GREClientID: *greID, GREClientSecret: *greSecreto}
 	switch *ambiente {
 	case "beta":
 		if n.SolUsuario == "" {
@@ -293,6 +302,42 @@ func cmdWebhook(args []string) error {
 	}
 	fmt.Println(secreto)
 	fmt.Fprintln(os.Stderr, "Secreto para verificar la firma X-Goett-Firma. Cópialo ahora: no se volverá a mostrar.")
+	return nil
+}
+
+func cmdEmpresaGRE(args []string) error {
+	fs := flag.NewFlagSet("empresa-gre", flag.ExitOnError)
+	ruc := fs.String("ruc", "", "RUC de la empresa (obligatorio)")
+	id := fs.String("client-id", "", "client_id (vacío = borrar las credenciales)")
+	secreto := fs.String("client-secret", "", "client_secret")
+	fs.Parse(args)
+	if *ruc == "" {
+		return errors.New("-ruc es obligatorio")
+	}
+	ctx := context.Background()
+	a, err := abrir(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer a.Cerrar()
+	emp, err := a.EmpresaPorRUC(ctx, *ruc)
+	if errors.Is(err, almacen.ErrNoEncontrado) {
+		return fmt.Errorf("no existe una empresa con RUC %s", *ruc)
+	}
+	if err != nil {
+		return err
+	}
+	if err := a.ConfigurarGRE(ctx, emp.ID, *id, *secreto); err != nil {
+		return err
+	}
+	switch {
+	case *id == "":
+		fmt.Println("Credenciales de GRE eliminadas.")
+	case emp.Ambiente == "beta":
+		fmt.Println("Credenciales de GRE guardadas. En beta no se usan: las guías van al servidor de pruebas de Nubefact.")
+	default:
+		fmt.Println("Credenciales de GRE guardadas.")
+	}
 	return nil
 }
 

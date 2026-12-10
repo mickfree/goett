@@ -1,0 +1,38 @@
+{
+  "tipo": "31",
+  "serie": "V001",
+  "numero": 1,
+  "registro_mtc": "1234567890",
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C."
+  },
+  "remitente": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "REMITENTE DE PRUEBA S.A."
+  },
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20100128056",
+    "razon_social": "DESTINATARIO DE PRUEBA S.A.C."
+  },
+  "documentos_relacionados": [
+    { "tipo": "09", "numero": "T001-1", "emisor_ruc": "20100070970" }
+  ],
+  "traslado": {
+    "peso_bruto": "800"
+  },
+  "vehiculos": [
+    { "placa": "XYZ987", "tuc": "15M21028217E" },
+    { "placa": "C4R123" }
+  ],
+  "conductores": [
+    { "num_doc": "44556677", "nombres": "JUAN CARLOS", "apellidos": "PEREZ ROJAS", "licencia": "Q44556677" }
+  ],
+  "partida": { "ubigeo": "150101", "direccion": "AV. ARGENTINA 2000, LIMA" },
+  "llegada": { "ubigeo": "120101", "direccion": "AV. HUANCAVELICA 300, HUANCAYO" },
+  "items": [
+    { "descripcion": "BOLSAS DE ARROZ 50 KG", "unidad": "NIU", "cantidad": "16" }
+  ]
+}
