@@ -33,8 +33,11 @@ type CDR struct {
 	Codigo      string // 0 = aceptado; 2000-3999 rechazado; >= 4000 aceptado con observaciones
 	Descripcion string
 	Notas       []string // observaciones
-	ZIP         []byte   // ZIP original, se debe conservar
-	XML         []byte
+	// EnlaceQR: en las guías de remisión, URL de consulta que va en el código QR
+	// de la representación impresa (cac:DocumentReference/cbc:DocumentDescription).
+	EnlaceQR string
+	ZIP      []byte // ZIP original, se debe conservar
+	XML      []byte
 }
 
 // Aceptado indica si SUNAT aceptó el comprobante (con o sin observaciones).
@@ -83,6 +86,11 @@ func LeerCDR(data []byte) (*CDR, error) {
 		}
 		if e := buscar(dr, "Description"); e != nil {
 			cdr.Descripcion = strings.TrimSpace(e.Text())
+		}
+		if ref := buscar(dr, "DocumentReference"); ref != nil {
+			if e := buscar(ref, "DocumentDescription"); e != nil {
+				cdr.EnlaceQR = strings.TrimSpace(e.Text())
+			}
 		}
 	}
 	var notas []*etree.Element

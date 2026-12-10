@@ -17,6 +17,8 @@ Etapas:
   varias empresas, claves de API, credenciales cifradas.
 - **Anulaciones y webhooks:** anulación por API (baja RA o resumen diario RC automáticos) y notificaciones
   firmadas al ERP cuando SUNAT responde.
+- **Guías de remisión electrónicas (GRE):** remitente (09) y transportista (31) por la API REST de SUNAT
+  (OAuth2 + ticket), con PDF y QR. En Beta se prueban contra el servidor de pruebas de Nubefact.
 
 ## Requisitos
 
@@ -66,6 +68,9 @@ Autenticación: `Authorization: Bearer <clave de API>`. Cada clave pertenece a u
 | `POST /v1/comprobantes/{id}/reintentar` | Vuelve a encolar uno en estado `error` |
 | `POST /v1/comprobantes/{id}/anular` | Anula un comprobante aceptado. Cuerpo: `{"motivo": "..."}`. Responde **202** con la anulación |
 | `GET /v1/anulaciones/{id}` | Estado de una anulación (RA o RC), ticket y respuesta de SUNAT |
+| `POST /v1/guias` | Emite una guía de remisión (09 o 31). Responde **202**; el envío y la consulta del ticket son asíncronos |
+| `GET /v1/guias?estado=&tipo=&limite=` | Lista solo guías |
+| `GET /v1/guias/{id}` (`/xml`, `/cdr`, `/pdf`) | Igual que en comprobantes; el PDF lleva el QR que SUNAT devuelve en el CDR |
 | `GET /salud` | Estado del servicio (sin autenticación) |
 
 El cuerpo de `POST` es el mismo JSON de `testdata/casos/`, **sin** `emisor` ni `numero`: el emisor sale de la
@@ -123,6 +128,52 @@ Encabezados: `X-Goett-Evento`, `X-Goett-Entrega` (id, útil para ignorar duplica
 verificarla y responder 2xx; si no, se reintenta con espera creciente (hasta 12 intentos). Las notificaciones se
 registran en la misma transacción que el cambio de estado, así que no se pierden si el proceso se cae.
 
+### Guías de remisión (GRE)
+
+SUNAT recibe las guías por una **API REST** (no por el `billService` SOAP): se pide un token OAuth2, se envía el
+ZIP (base64 + SHA-256) y se consulta el ticket hasta obtener el CDR. El worker lo hace solo: la guía queda en
+`pendiente` con su `ticket` mientras SUNAT la procesa y luego pasa a `aceptado` o `rechazado` (con webhook
+`comprobante.<estado>`, igual que los comprobantes).
+
+- **Beta:** SUNAT no tiene ambiente de pruebas para la GRE; se usa el servidor gratuito de Nubefact
+  (`gre-test.nubefact.com`, credenciales públicas incluidas en el código). Valida XSD y parte de las reglas de SUNAT;
+  **producción es más estricta**. Como en los comprobantes, en Beta la guía sale con el RUC `20000000001` (también
+  donde el RUC de la empresa figure como destinatario o establecimiento).
+- **Producción:** cada empresa necesita sus credenciales de API, que se generan en SUNAT Operaciones en Línea
+  (Empresas > Credenciales de API SUNAT). El usuario y la clave son los mismos SOL de la empresa.
+
+```powershell
+.\bin\goettd.exe empresa-gre -ruc 20XXXXXXXXX -client-id ... -client-secret ...
+```
+
+Sin credenciales, la guía queda en `error` con el código `GRE-CREDENCIALES`; tras configurarlas, usar `/reintentar`.
+
+```bash
+curl -X POST localhost:8080/v1/guias -H "Authorization: Bearer gtt_..." -H "Idempotency-Key: despacho-001" \
+  -d @testdata/guias/remitente-privado.json
+```
+
+El JSON va **sin** `emisor` ni `numero` (ver `testdata/guias/`):
+
+| Campo | Contenido |
+|---|---|
+| `tipo`, `serie` | `09` remitente (series `T001`...) o `31` transportista (series `V001`...) |
+| `destinatario` | `tipo_doc`, `num_doc`, `razon_social` |
+| `remitente` | Solo en la guía transportista |
+| `documentos_relacionados` | `[{"tipo": "01", "numero": "F001-1", "emisor_ruc": "..."}]` (catálogo 61; `emisor_ruc` por defecto el emisor) |
+| `traslado` | `motivo` (catálogo 20) y `modalidad` (`01` público, `02` privado) solo en la remitente; `fecha_inicio` (por defecto la emisión; en público es la entrega al transportista); `peso_bruto` y `unidad_peso` (`KGM` o `TNE`); `indicadores` |
+| `transportista` | Remitente con transporte público: `ruc`, `razon_social`, `registro_mtc` |
+| `registro_mtc` | Guía transportista: registro MTC del emisor |
+| `vehiculos` | `[{"placa": "ABC123", "tuc": "..."}]`, el primero es el principal (la placa se envía sin guion) |
+| `conductores` | `[{"tipo_doc": "1", "num_doc", "nombres", "apellidos", "licencia"}]` |
+| `partida`, `llegada` | `ubigeo`, `direccion` y, en traslados entre establecimientos (motivo 04), `ruc` y `cod_local` |
+| `items` | `codigo`, `descripcion`, `unidad` (por defecto `NIU`), `cantidad` |
+
+Indicadores: `vehiculo_m1l` (vehículo M1 o L: sin placa ni conductor), `retorno_vehiculo_vacio`,
+`retorno_envases_vacios`, `transbordo_programado`, `traslado_total_dam_ds`, `vehiculo_conductores_tr`.
+
+Las guías no se anulan con comunicación de baja: se dan de baja en SUNAT Operaciones en Línea (la API responde **409**).
+
 ### Cómo funciona
 
 - **Correlativos:** se asignan por empresa, tipo y serie con un bloqueo de fila en PostgreSQL. Emisiones simultáneas
@@ -166,7 +217,14 @@ go build -o bin\goett.exe .\cmd\goett
 
 # 4. Consultar después un ticket pendiente
 .\bin\goett.exe ticket -t NUMERO_TICKET -nombre 20000000001-RC-20261109-1
+
+# 5. Guías de remisión (en beta, al servidor de pruebas de GRE de Nubefact)
+.\bin\goett.exe guia -f testdata\guias\remitente-privado.json
+.\bin\goett.exe guia -f testdata\guias\transportista.json
+.\bin\goett.exe guia-ticket -t TICKET -ruc 20000000001 -nombre 20000000001-09-T001-1
 ```
+
+En producción la GRE requiere además `GOETT_GRE_CLIENT_ID` y `GOETT_GRE_CLIENT_SECRET`.
 
 En `salida\` quedan el XML firmado, el PDF, el ZIP enviado y el CDR (`R-*.zip`). El XML y el CDR deben conservarse.
 
@@ -198,10 +256,11 @@ $env:GOETT_CERT_CLAVE  = "..."
 | `internal/secreto` | Cifrado AES-256-GCM de credenciales |
 | `internal/pdf` | Representación impresa: PDF A4 con QR (formato SUNAT), marca de agua en Beta |
 | `internal/dominio` | Modelo, validaciones, cálculo de IGV, detracción, cuotas y totales; resumen diario y baja |
-| `internal/ubl` | XML UBL 2.1 (Invoice, CreditNote, DebitNote) y documentos SUNAT (SummaryDocuments, VoidedDocuments) |
+| `internal/ubl` | XML UBL 2.1 (Invoice, CreditNote, DebitNote, DespatchAdvice) y documentos SUNAT (SummaryDocuments, VoidedDocuments) |
 | `internal/firma` | Certificados .pfx, certificado de prueba, firma XMLDSig (C14N, enveloped) |
-| `internal/sunat` | Cliente SOAP (`sendBill`, `sendSummary`, `getStatus`), ZIP y lectura del CDR |
+| `internal/sunat` | Cliente SOAP (`sendBill`, `sendSummary`, `getStatus`), cliente REST de GRE (OAuth2, envío, ticket), ZIP y lectura del CDR |
 | `testdata/casos` | Comprobantes de ejemplo en JSON |
+| `testdata/guias` | Guías de remisión de ejemplo en JSON |
 
 ## Formato del JSON
 
@@ -232,6 +291,15 @@ Ver `testdata/casos/*.json`. Los montos van como texto (`"25.50"`) para no perde
 | Nota de débito (intereses por mora) | Aceptada (código 0) |
 | Resumen diario (2 boletas + nota de boleta) y anulación de boleta (estado 3) | Recibidos con ticket; **resultado no confirmado** (ver abajo) |
 | Comunicación de baja de factura | Recibida con ticket; **resultado no confirmado** (ver abajo) |
+| GRE remitente, transporte privado (venta) | Aceptada en el servidor de pruebas GRE (código 0) |
+| GRE remitente, transporte público con transportista | Aceptada en el servidor de pruebas GRE (código 0) |
+| GRE remitente, traslado entre establecimientos con vehículo M1/L | Aceptada en el servidor de pruebas GRE (código 0) |
+| GRE transportista con 2 vehículos y conductor | Aceptada en el servidor de pruebas GRE (código 0) |
+
+**GRE, lo aprendido al probar (9-dic-2026):** el validador rechaza con `2100` sin descripción si el prefijo `ds`
+de la firma no está declarado en la raíz del XML; en transporte público exige la fecha de entrega al transportista
+(`LoadingTransportEvent`, error `3617`). El servidor mantiene un solo token vigente por usuario: pedir otro invalida
+el anterior, por eso goett reutiliza un cliente por empresa y renueva el token ante un 401.
 
 **`getStatus` en Beta:** al probar (9-nov-2026), la consulta de tickets en Beta respondía siempre errores del
 propio servicio (`Server.200 Failed to establish a backside connection`, HTTP 401). `sendSummary` sí valida el XML
@@ -247,5 +315,6 @@ reintenta automáticamente estas fallas del servicio y, si persisten, indica el 
 - Resumen diario como mecanismo de envío de boletas (hoy se envían una a una con `sendBill`, que SUNAT acepta)
 - Administración de empresas por API o portal; rotación y revocación de claves de API
 - PDF: logo de la empresa, formato ticket (80 mm) para boletas
-- GRE (guía de remisión)
+- GRE: probar contra SUNAT producción (más estricta que el servidor de pruebas); pagador del flete, subcontratación,
+  bienes de importación con contenedores, puertos/aeropuertos, autorizaciones especiales de vehículos
 - Despliegue: Dockerfile, HTTPS, copias de seguridad, monitoreo

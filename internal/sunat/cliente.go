@@ -69,7 +69,8 @@ var reCodigoSunat = regexp.MustCompile(`^\d{4}$`)
 func EsTransitorio(err error) bool {
 	var es *ErrorSunat
 	if errors.As(err, &es) {
-		return !reCodigoSunat.MatchString(es.Codigo)
+		// GRE-*: credenciales de API GRE faltantes o rechazadas; requieren revisión.
+		return !reCodigoSunat.MatchString(es.Codigo) && !strings.HasPrefix(es.Codigo, "GRE-")
 	}
 	var eh *ErrorHTTP
 	if errors.As(err, &eh) {

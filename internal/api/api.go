@@ -8,6 +8,8 @@
 //	GET  /v1/comprobantes/{id}/pdf          representación impresa (PDF con QR)
 //	POST /v1/comprobantes/{id}/reintentar   volver a encolar uno en estado error
 //	POST /v1/comprobantes/{id}/anular       anular (comunicación de baja o resumen diario)
+//	POST /v1/guias                          emitir guía de remisión 09/31 (202, asíncrono)
+//	GET  /v1/guias[/{id}[/xml|/cdr|/pdf]]   igual que /v1/comprobantes, solo guías
 //	GET  /v1/anulaciones/{id}               estado de una anulación
 //	GET  /salud                             sin autenticación
 package api
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"goett/internal/almacen"
+	"goett/internal/dominio"
 	"goett/internal/servicio"
 )
 
@@ -40,7 +43,13 @@ func (a *API) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /salud", a.salud)
-	mux.Handle("POST /v1/comprobantes", a.auth(a.emitir))
+	mux.Handle("POST /v1/comprobantes", a.auth(a.emitir(a.Servicio.Emitir, "comprobante inválido")))
+	mux.Handle("POST /v1/guias", a.auth(a.emitir(a.Servicio.EmitirGuia, "guía inválida")))
+	mux.Handle("GET /v1/guias", a.auth(a.listarGuias))
+	mux.Handle("GET /v1/guias/{id}", a.auth(a.obtener))
+	mux.Handle("GET /v1/guias/{id}/xml", a.auth(a.archivo("xml")))
+	mux.Handle("GET /v1/guias/{id}/cdr", a.auth(a.archivo("cdr")))
+	mux.Handle("GET /v1/guias/{id}/pdf", a.auth(a.pdf))
 	mux.Handle("GET /v1/comprobantes", a.auth(a.listar))
 	mux.Handle("GET /v1/comprobantes/{id}", a.auth(a.obtener))
 	mux.Handle("GET /v1/comprobantes/{id}/xml", a.auth(a.archivo("xml")))
@@ -104,35 +113,40 @@ func (a *API) salud(w http.ResponseWriter, r *http.Request) {
 	responderJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (a *API) emitir(w http.ResponseWriter, r *http.Request) {
-	datos, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		responderError(w, http.StatusRequestEntityTooLarge, "cuerpo demasiado grande (máximo 1 MB)", nil)
-		return
-	}
-	idem := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(idem) > 200 {
-		responderError(w, http.StatusBadRequest, "Idempotency-Key demasiado larga (máximo 200)", nil)
-		return
-	}
+type emisor func(ctx context.Context, empresaID string, datos []byte, idem string) (*almacen.Registro, bool, error)
 
-	reg, existente, err := a.Servicio.Emitir(r.Context(), empresaDe(r), datos, idem)
-	var ev *servicio.ErrValidacion
-	switch {
-	case errors.As(err, &ev):
-		responderError(w, http.StatusUnprocessableEntity, "comprobante inválido", detalles(ev.Err))
-		return
-	case err != nil:
-		a.errorInterno(w, r, err)
-		return
+func (a *API) emitir(emitir emisor, msgInvalido string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		datos, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			responderError(w, http.StatusRequestEntityTooLarge, "cuerpo demasiado grande (máximo 1 MB)", nil)
+			return
+		}
+		idem := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if len(idem) > 200 {
+			responderError(w, http.StatusBadRequest, "Idempotency-Key demasiado larga (máximo 200)", nil)
+			return
+		}
+
+		reg, existente, err := emitir(r.Context(), empresaDe(r), datos, idem)
+		var ev *servicio.ErrValidacion
+		switch {
+		case errors.As(err, &ev):
+			responderError(w, http.StatusUnprocessableEntity, msgInvalido, detalles(ev.Err))
+			return
+		case err != nil:
+			a.errorInterno(w, r, err)
+			return
+		}
+		status := http.StatusAccepted
+		if existente {
+			status = http.StatusOK
+			w.Header().Set("Idempotent-Replayed", "true")
+		}
+		v := vista(reg)
+		w.Header().Set("Location", v.Enlaces["self"])
+		responderJSON(w, status, v)
 	}
-	status := http.StatusAccepted
-	if existente {
-		status = http.StatusOK
-		w.Header().Set("Idempotent-Replayed", "true")
-	}
-	w.Header().Set("Location", "/v1/comprobantes/"+reg.ID)
-	responderJSON(w, status, vista(reg))
 }
 
 var reUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -178,6 +192,28 @@ func (a *API) listar(w http.ResponseWriter, r *http.Request) {
 		out = append(out, vista(reg))
 	}
 	responderJSON(w, http.StatusOK, map[string]any{"comprobantes": out})
+}
+
+func (a *API) listarGuias(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tipo := q.Get("tipo")
+	if tipo != "" && !dominio.EsGuia(tipo) {
+		responderError(w, http.StatusBadRequest, "tipo de guía inválido (09 o 31)", nil)
+		return
+	}
+	limite, _ := strconv.Atoi(q.Get("limite"))
+	regs, err := a.Almacen.ListarComprobantes(r.Context(), empresaDe(r), almacen.Filtro{
+		Estado: q.Get("estado"), Tipo: tipo, SoloGuias: tipo == "", Limite: limite,
+	})
+	if err != nil {
+		a.errorInterno(w, r, err)
+		return
+	}
+	out := make([]vistaComprobante, 0, len(regs))
+	for _, reg := range regs {
+		out = append(out, vista(reg))
+	}
+	responderJSON(w, http.StatusOK, map[string]any{"guias": out})
 }
 
 func (a *API) archivo(cual string) http.HandlerFunc {
@@ -309,10 +345,11 @@ type vistaComprobante struct {
 	Documento    string            `json:"documento"`
 	FechaEmision string            `json:"fecha_emision"`
 	Cliente      map[string]string `json:"cliente"`
-	Moneda       string            `json:"moneda"`
-	Total        string            `json:"total"`
+	Moneda       string            `json:"moneda,omitempty"` // vacío en guías
+	Total        string            `json:"total,omitempty"`  // vacío en guías
 	Hash         string            `json:"hash"`
 	Estado       string            `json:"estado"`
+	Ticket       *string           `json:"ticket,omitempty"` // guías: ticket de SUNAT
 	Intentos     int               `json:"intentos"`
 	UltimoError  *string           `json:"ultimo_error,omitempty"`
 	Sunat        *vistaSunat       `json:"sunat,omitempty"`
@@ -324,10 +361,13 @@ type vistaComprobante struct {
 
 func vista(r *almacen.Registro) vistaComprobante {
 	base := "/v1/comprobantes/" + r.ID
+	if dominio.EsGuia(r.Tipo) {
+		base = "/v1/guias/" + r.ID
+	}
 	v := vistaComprobante{
 		ID: r.ID, Tipo: r.Tipo, Serie: r.Serie, Numero: r.Numero, Documento: r.Documento(),
 		FechaEmision: r.FechaEmision, Moneda: r.Moneda, Total: r.Total, Hash: r.Hash,
-		Estado: r.Estado, Intentos: r.Intentos, Creado: r.Creado, Actualizado: r.Actualizado,
+		Estado: r.Estado, Ticket: r.Ticket, Intentos: r.Intentos, Creado: r.Creado, Actualizado: r.Actualizado,
 		Cliente: map[string]string{"tipo_doc": r.ClienteTipoDoc, "num_doc": r.ClienteNumDoc, "razon_social": r.ClienteNombre},
 		Enlaces: map[string]string{"self": base, "xml": base + "/xml", "pdf": base + "/pdf"},
 	}

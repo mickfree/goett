@@ -33,6 +33,8 @@ func main() {
 		"resumen":     cmdResumen,
 		"baja":        cmdBaja,
 		"ticket":      cmdTicket,
+		"guia":        cmdGuia,
+		"guia-ticket": cmdGuiaTicket,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -54,6 +56,8 @@ Uso:
   goett resumen [-estado 1] [-correlativo N] b1.json ...  resumen diario de boletas y sus notas (sendSummary)
   goett baja    -motivo "texto" [-correlativo N] f1.json ...  comunicación de baja de facturas y sus notas
   goett ticket  -t TICKET [-nombre ARCHIVO]               consulta el resultado de un resumen o baja
+  goett guia    -f guia.json [-numero N]                 guía de remisión remitente (09) o transportista (31)
+  goett guia-ticket -t TICKET -ruc RUC [-nombre ARCHIVO]  consulta el resultado de una guía
 
 Opciones comunes: -ambiente beta|produccion  -out salida  -sha1  -no-enviar
 
@@ -62,6 +66,9 @@ Variables de entorno (obligatorias en producción, opcionales en beta):
   GOETT_SOL_CLAVE     clave del usuario secundario
   GOETT_CERT          ruta del certificado .pfx      (beta: certs/prueba.pfx)
   GOETT_CERT_CLAVE    contraseña del certificado     (beta: 123456)
+  GOETT_GRE_CLIENT_ID, GOETT_GRE_CLIENT_SECRET
+                      credenciales de API para la GRE (producción). En beta las guías
+                      se envían al servidor de pruebas de Nubefact (SUNAT no tiene uno).
 `)
 }
 

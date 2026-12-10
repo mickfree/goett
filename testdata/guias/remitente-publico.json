@@ -1,0 +1,33 @@
+{
+  "tipo": "09",
+  "serie": "T001",
+  "numero": 2,
+  "emisor": {
+    "ruc": "20000000001",
+    "razon_social": "EMPRESA DE PRUEBA S.A.C."
+  },
+  "destinatario": {
+    "tipo_doc": "6",
+    "num_doc": "20100070970",
+    "razon_social": "CLIENTE DE PRUEBA S.A."
+  },
+  "documentos_relacionados": [
+    { "tipo": "01", "numero": "F001-2" }
+  ],
+  "traslado": {
+    "motivo": "01",
+    "modalidad": "01",
+    "peso_bruto": "1.250",
+    "unidad_peso": "TNE"
+  },
+  "transportista": {
+    "ruc": "20100128056",
+    "razon_social": "TRANSPORTES DE PRUEBA S.A.C.",
+    "registro_mtc": "1234567890"
+  },
+  "partida": { "ubigeo": "150101", "direccion": "AV. PRUEBA 123, LIMA" },
+  "llegada": { "ubigeo": "130101", "direccion": "AV. ESPAÑA 789, TRUJILLO" },
+  "items": [
+    { "codigo": "SAC01", "descripcion": "SACO DE CEMENTO 42.5 KG", "unidad": "NIU", "cantidad": "29" }
+  ]
+}
