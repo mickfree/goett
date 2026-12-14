@@ -1,0 +1,13 @@
+.git
+bin/
+salida/
+certs/
+testdata/
+docs/
+*.pfx
+*.p12
+*.pem
+*.exe
+*.whl
+.env
+.env.*
